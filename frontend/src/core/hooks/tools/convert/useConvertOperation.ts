@@ -139,13 +139,15 @@ export const convertProcessor = async (
 
         processedFiles.push(convertedFile);
       } catch (error) {
+        // Log detailed error information but continue processing remaining files
+        // This allows partial conversions to succeed even if individual files fail
         console.error(`[Convert] Failed to convert file ${file.name}:`, error);
         console.error(`[Convert] Error details:`, {
           message: error instanceof Error ? error.message : 'Unknown error',
           code: (error as any)?.code,
           response: (error as any)?.response,
         });
-        throw error; // 重新抛出错误以便上层处理
+        // Note: Error is logged but not re-thrown to allow other files to continue
       }
     }
   } else {

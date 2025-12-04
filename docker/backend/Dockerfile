@@ -38,9 +38,12 @@ ENV GRADLE_OPTS="-Dorg.gradle.internal.http.connectionTimeout=600000 -Dorg.gradl
 
 
 # Build the application (server-only JAR - no UI, includes security features controlled at runtime)
+# Note: No 'clean' here - the first build (line 23) pre-downloads dependencies to Gradle cache,
+# and this build can reuse them. Since COPY . . overwrites the build directory anyway,
+# we don't need clean, and Gradle's incremental build will handle changes correctly.
 RUN DISABLE_ADDITIONAL_FEATURES=false \
     STIRLING_PDF_DESKTOP_UI=false \
-    ./gradlew clean build -x spotlessApply -x spotlessCheck -x test -x sonarqube
+    ./gradlew build -x spotlessApply -x spotlessCheck -x test -x sonarqube
 
 # Main stage
 FROM alpine:3.22.1@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1
