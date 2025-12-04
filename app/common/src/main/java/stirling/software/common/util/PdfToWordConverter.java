@@ -92,11 +92,12 @@ public class PdfToWordConverter {
         // 合并标准错误流到标准输出流，方便调试
         pb.redirectErrorStream(true);
 
+        Process process = null;
         try {
             log.info("Executing PDF to Word conversion: {} -> {}", pdfPath, wordPath);
             log.debug("Command: {}", String.join(" ", command));
             
-            Process process = pb.start();
+            process = pb.start();
 
             // 读取脚本输出
             StringBuilder output = new StringBuilder();
@@ -125,6 +126,23 @@ public class PdfToWordConverter {
                 Thread.currentThread().interrupt();
             }
             return false;
+        } finally {
+            // Ensure process resources are properly cleaned up
+            if (process != null && process.isAlive()) {
+                log.debug("Destroying process as it is still alive");
+                process.destroy();
+                try {
+                    // Wait for process to terminate gracefully, with timeout
+                    if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        log.warn("Process did not terminate gracefully, forcing destruction");
+                        process.destroyForcibly();
+                    }
+                } catch (InterruptedException e) {
+                    log.warn("Interrupted while waiting for process termination", e);
+                    process.destroyForcibly();
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
