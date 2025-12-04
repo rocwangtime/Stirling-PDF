@@ -2,6 +2,17 @@
 # Build the application
 FROM gradle:8.14-jdk21 AS build
 
+# # 配置阿里云 Maven 镜像源以解决 TLS 握手问题和提高下载速度
+# RUN mkdir -p /root/.gradle && \
+#     echo "allprojects {" > /root/.gradle/init.gradle && \
+#     echo "    repositories {" >> /root/.gradle/init.gradle && \
+#     echo "        maven { url 'https://maven.aliyun.com/repository/public' }" >> /root/.gradle/init.gradle && \
+#     echo "        maven { url 'https://maven.aliyun.com/repository/central' }" >> /root/.gradle/init.gradle && \
+#     echo "        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }" >> /root/.gradle/init.gradle && \
+#     echo "        mavenCentral()" >> /root/.gradle/init.gradle && \
+#     echo "    }" >> /root/.gradle/init.gradle && \
+#     echo "}" >> /root/.gradle/init.gradle
+
 COPY build.gradle .
 COPY settings.gradle .
 COPY gradlew .
@@ -9,13 +20,22 @@ COPY gradle gradle/
 COPY app/core/build.gradle core/.
 COPY app/common/build.gradle common/.
 COPY app/proprietary/build.gradle proprietary/.
-RUN ./gradlew build -x spotlessApply -x spotlessCheck -x test -x sonarqube || return 0
+RUN gradle build -x spotlessApply -x spotlessCheck -x test -x sonarqube || return 0
+# 备注：使用系统自带的 gradle 命令，避免 gradlew 下载超时
+# 原始命令（已注释）：
+# RUN ./gradlew build -x spotlessApply -x spotlessCheck -x test -x sonarqube || return 0
 
 # Set the working directory
 WORKDIR /app
 
 # Copy the entire project to the working directory
 COPY . .
+
+# 配置 Gradle 网络设置（用于步骤 4）
+# 目的：增加超时时间和重试次数，应对网络不稳定
+# ----------------------------------------------------------------------------
+ENV GRADLE_OPTS="-Dorg.gradle.internal.http.connectionTimeout=600000 -Dorg.gradle.internal.http.socketTimeout=600000 -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=2000 -Dorg.gradle.internal.repository.max.backoff=60000 -Dorg.gradle.daemon.idletimeout=10800000"
+
 
 # Build the application (server-only JAR - no UI, includes security features controlled at runtime)
 RUN DISABLE_ADDITIONAL_FEATURES=false \
@@ -51,7 +71,7 @@ ENV VERSION_TAG=$VERSION_TAG \
     PUID=1000 \
     PGID=1000 \
     UMASK=022 \
-    PYTHONPATH=/usr/lib/libreoffice/program:/opt/venv/lib/python3.12/site-packages \
+    PYTHONPATH=/usr/lib/libreoffice/program:/opt/venv/lib/python3.12/site-packages:/opt/pdf2word \
     UNO_PATH=/usr/lib/libreoffice/program \
     URE_BOOTSTRAP=file:///usr/lib/libreoffice/program/fundamentalrc \
     PATH=$PATH:/opt/venv/bin \
@@ -101,6 +121,19 @@ RUN echo "@main https://dl-cdn.alpinelinux.org/alpine/edge/main" | tee -a /etc/a
     python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --upgrade pip setuptools && \
     /opt/venv/bin/pip install --no-cache-dir --upgrade unoserver weasyprint && \
+    # PDF 转 Word 功能的 Python 依赖
+    # 策略：使用预编译的二进制包，避免源码编译和网络超时
+    # 注意：pdf2docx 0.5.8 与 PyMuPDF 1.24.x 兼容，但与 1.26.x 不兼容
+    # 错误：'Rect' object has no attribute 'get_area'（PyMuPDF 1.26+ 移除了此方法）
+    # 解决方案：使用兼容的 PyMuPDF 版本（1.24.x）
+    # ----------------------------------------------------------------------------
+    # 1. 先安装兼容版本的 PyMuPDF（强制使用预编译的 wheel 包）
+    /opt/venv/bin/pip install --no-cache-dir --only-binary :all: "PyMuPDF>=1.23.0,<1.25.0" && \
+    # 2. 再安装 pdf2docx（不检查依赖，因为 PyMuPDF 已安装）
+    /opt/venv/bin/pip install --no-cache-dir --no-deps pdf2docx && \
+    # 3. 最后安装 python-docx（Word 文档后处理库）
+    /opt/venv/bin/pip install --no-cache-dir python-docx && \
+    # ----------------------------------------------------------------------------
     ln -s /usr/lib/libreoffice/program/uno.py /opt/venv/lib/python3.12/site-packages/ && \
     ln -s /usr/lib/libreoffice/program/unohelper.py /opt/venv/lib/python3.12/site-packages/ && \
     ln -s /usr/lib/libreoffice/program /opt/venv/lib/python3.12/site-packages/LibreOffice && \
@@ -116,6 +149,9 @@ RUN echo "@main https://dl-cdn.alpinelinux.org/alpine/edge/main" | tee -a /etc/a
 # first /app directory is for the build stage, second is for the final image
 COPY --from=build --chown=stirlingpdfuser:stirlingpdfgroup /app/app/core/build/libs/*.jar /app.jar
 COPY --from=build --chown=stirlingpdfuser:stirlingpdfgroup /app/build/libs/restart-helper.jar /restart-helper.jar
+
+# 将 Python 脚本复制到运行环境（pdf2word_cli.py, config.py, word_optimizer.py）
+COPY --from=build --chown=stirlingpdfuser:stirlingpdfgroup /app/app/common/src/main/java/stirling/software/common/util/*.py /opt/pdf2word/
 
 RUN chown stirlingpdfuser:stirlingpdfgroup /app.jar /restart-helper.jar
 

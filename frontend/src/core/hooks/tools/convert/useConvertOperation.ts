@@ -117,26 +117,61 @@ export const convertProcessor = async (
     // Individual processing for complex cases (PDF→image, smart detection, etc.)
     for (const file of selectedFiles) {
       try {
+        console.log(`[Convert] Starting conversion for: ${file.name}, size: ${file.size} bytes`);
         const formData = buildConvertFormData(parameters, [file]);
-        const response = await apiClient.post(endpoint, formData, { responseType: 'blob' });
+        //const response = await apiClient.post(endpoint, formData, { responseType: 'blob' });
+        const response = await apiClient.post(endpoint, formData, { 
+          responseType: 'blob',
+          timeout: 1200000, // 明确设置 20 分钟超时
+          maxContentLength: Infinity, // 不限制响应大小
+          maxBodyLength: Infinity,    // 不限制请求体大小
+          onDownloadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+              console.log(`[Convert] Download progress: ${percentCompleted}%`);
+            }
+          }
+        });
 
+        console.log(`[Convert] Response received, size: ${response.data.size} bytes, type: ${response.data.type}`);
         const convertedFile = createFileFromResponse(response.data, response.headers, file.name, parameters.toExtension);
+        console.log(`[Convert] File created: ${convertedFile.name}, size: ${convertedFile.size} bytes`);
 
         processedFiles.push(convertedFile);
       } catch (error) {
-        console.warn(`Failed to convert file ${file.name}:`, error);
+        console.error(`[Convert] Failed to convert file ${file.name}:`, error);
+        console.error(`[Convert] Error details:`, {
+          message: error instanceof Error ? error.message : 'Unknown error',
+          code: (error as any)?.code,
+          response: (error as any)?.response,
+        });
+        throw error; // 重新抛出错误以便上层处理
       }
     }
   } else {
     // Batch processing for simple cases (image→PDF combine)
+    console.log(`[Convert] Starting batch conversion for ${selectedFiles.length} files`);
     const formData = buildConvertFormData(parameters, selectedFiles);
-    const response = await apiClient.post(endpoint, formData, { responseType: 'blob' });
+    const response = await apiClient.post(endpoint, formData, { 
+      responseType: 'blob',
+      timeout: 1200000, // 明确设置 20 分钟超时
+      maxContentLength: Infinity, // 不限制响应大小
+      maxBodyLength: Infinity,    // 不限制请求体大小
+      onDownloadProgress: (progressEvent) => {
+        if (progressEvent.total) {
+          const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          console.log(`[Convert] Download progress: ${percentCompleted}%`);
+        }
+      }
+    });
 
+    console.log(`[Convert] Response received, size: ${response.data.size} bytes, type: ${response.data.type}`);
     const baseFilename = selectedFiles.length === 1
       ? selectedFiles[0].name
       : 'converted_files';
 
     const convertedFile = createFileFromResponse(response.data, response.headers, baseFilename, parameters.toExtension);
+    console.log(`[Convert] File created: ${convertedFile.name}, size: ${convertedFile.size} bytes`);
     processedFiles.push(convertedFile);
   }
 

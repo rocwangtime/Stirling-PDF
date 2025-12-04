@@ -238,6 +238,11 @@ public class PDFToFile {
             return new ResponseEntity<>(HttpStatus.BAD_REQUEST);
         }
 
+        // 对于 doc 和 docx 格式，使用专用的 PDF to Word 转换器
+        if ("doc".equals(outputFormat) || "docx".equals(outputFormat)) {
+            return processPdfToWordWithPython(inputFile, outputFormat, pdfBaseName);
+        }
+
         byte[] fileBytes;
         String fileName;
 
@@ -303,5 +308,85 @@ public class PDFToFile {
         }
         return WebResponseUtils.bytesToWebResponse(
                 fileBytes, fileName, MediaType.APPLICATION_OCTET_STREAM);
+    }
+
+    /**
+     * 使用 Python pdf2docx 库将 PDF 转换为 Word 文档
+     *
+     * @param inputFile   上传的 PDF 文件
+     * @param outputFormat 输出格式（doc 或 docx）
+     * @param pdfBaseName 基础文件名（不含扩展名）
+     * @return 转换后的 Word 文件响应
+     * @throws IOException 如果发生 I/O 错误
+     */
+    private ResponseEntity<byte[]> processPdfToWordWithPython(
+            MultipartFile inputFile, String outputFormat, String pdfBaseName)
+            throws IOException {
+
+        byte[] fileBytes;
+        String fileName;
+        long startTime = System.currentTimeMillis();
+
+        try (TempFile inputFileTemp = new TempFile(tempFileManager, ".pdf");
+                TempFile outputFileTemp = new TempFile(tempFileManager, "." + outputFormat)) {
+
+            Path tempInputFile = inputFileTemp.getPath();
+            Path tempOutputFile = outputFileTemp.getPath();
+
+            // 保存上传的文件到临时位置
+            inputFile.transferTo(tempInputFile);
+            
+            // 记录输入文件信息
+            File inputPdfFile = tempInputFile.toFile();
+            log.info("Converting PDF to Word using Python converter: {} (size: {} bytes, {} MB)", 
+                    pdfBaseName, inputPdfFile.length(), inputPdfFile.length() / 1024.0 / 1024.0);
+
+            // 调用 PdfToWordConverter 进行转换
+            boolean success =
+                    PdfToWordConverter.convertPdfToWord(
+                            tempInputFile.toAbsolutePath().toString(),
+                            tempOutputFile.toAbsolutePath().toString());
+
+            if (!success) {
+                log.error("PDF to Word conversion failed for file: {}", pdfBaseName);
+                return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+
+            // 检查输出文件是否存在
+            File outputFile = tempOutputFile.toFile();
+            if (!outputFile.exists()) {
+                log.error("Output file not found after conversion: {}", pdfBaseName);
+                return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+            
+            if (outputFile.length() == 0) {
+                log.error("Output file is empty after conversion: {}", pdfBaseName);
+                return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+
+            // 读取转换后的文件
+            fileName = pdfBaseName + "." + outputFormat;
+            fileBytes = FileUtils.readFileToByteArray(outputFile);
+            
+            long endTime = System.currentTimeMillis();
+            long duration = (endTime - startTime) / 1000;
+
+            log.info("PDF to Word conversion successful: {} (output size: {} bytes, {} MB, duration: {} seconds)", 
+                    fileName, fileBytes.length, fileBytes.length / 1024.0 / 1024.0, duration);
+            log.info("Preparing response with Content-Length: {}, Content-Type: {}", 
+                    fileBytes.length, MediaType.APPLICATION_OCTET_STREAM);
+        } catch (Exception e) {
+            log.error("Exception during PDF to Word conversion for file: " + pdfBaseName, e);
+            return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+
+        // 使用 bytesToWebResponse 但添加额外的响应头以确保浏览器正确处理大文件
+        try {
+            return WebResponseUtils.bytesToWebResponse(
+                    fileBytes, fileName, MediaType.APPLICATION_OCTET_STREAM);
+        } catch (Exception e) {
+            log.error("Error creating web response for file: " + fileName, e);
+            return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+        }
     }
 }

@@ -6,6 +6,18 @@ WORKDIR /app
 # Copy package files
 COPY frontend/package.json frontend/package-lock.json ./
 
+# Configure npm registry and timeout settings
+# Try Taobao mirror first, fallback to official registry if package not found
+# Original Taobao mirror config (commented out due to missing packages):
+# RUN npm config set registry https://registry.npmmirror.com
+# Using official npm registry with increased timeout to avoid network issues
+RUN npm config set registry https://registry.npmjs.org/ && \
+    npm config set fetch-timeout 600000 && \
+    npm config set fetch-retries 10 && \
+    npm config set fetch-retry-mintimeout 20000 && \
+    npm config set fetch-retry-maxtimeout 120000
+
+
 # Install dependencies
 RUN npm ci
 
